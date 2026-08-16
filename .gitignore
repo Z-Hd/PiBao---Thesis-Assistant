@@ -1,0 +1,29 @@
+node_modules/
+dist/
+build/
+coverage/
+.vite/
+.env
+.env.*
+!.env.example
+
+# Local thesis projects and user materials
+.thesis-projects/
+workspace/
+uploads/
+*.local.json
+
+# Logs and temporary files
+*.log
+.tmp/
+tmp/
+
+# OS/editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+out/
+.npm-cache/
+*.tgz
