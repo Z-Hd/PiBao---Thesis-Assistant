@@ -427,3 +427,10 @@ Contract 设计必须遵守：
 - Reason: 论文助手应优先支持扫描、比较和持续编辑，而不是营销式大横幅或临时表单页。
 - Impact: 后续功能应延续当前信息架构，新增能力优先接入工作台区域，而不是继续堆叠整页表单。
 - Reversible: Yes. 视觉细节可继续迭代，但桌面工作台方向保持。
+### 2026-08-21: Add SQLite-backed Task Runtime Before PI SDK Integration
+
+- Background: UI 已进入 Electron 形态，新建项目确认后需要真实后台任务流，而不是 Renderer 写死的看板占位。
+- Decision: 在 Main 进程新增 SQLite `tasks` 表和 `TaskService`，通过 `tasks.snapshot` + `tasks.live` 暴露任务状态；新建项目后启动 mock intake 工作流。
+- Reason: 先验证任务创建、状态推进、outbox 增量续传和 Renderer 看板消费链路，再接入 PI Agent SDK，可降低后续长任务和断线重放风险。
+- Impact: 任务运行时状态以 SQLite 为准；用户可见论文资产仍保留在文件项目空间中。后续 PI Adapter 应接入 `TaskService`，不要绕过任务表或裸 IPC。
+- Reversible: Partly. mock worker 可替换为真实 PI Agent workflow；任务表结构可迁移，但 snapshot/live contract 应保持稳定。

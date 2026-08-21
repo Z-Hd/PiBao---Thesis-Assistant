@@ -1,4 +1,4 @@
-﻿import {
+import {
   ArrowUp,
   BookOpenText,
   CheckCircle2,
@@ -19,8 +19,8 @@
   TerminalSquare,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import type { AssetType } from "../../../domain/index.js";
-import { useAssetsDomain, useProjectDomain, useProjectsDomain } from "../hooks/use-project-domain.js";
+import type { AgentTaskStatus, AssetType } from "../../../domain/index.js";
+import { useAssetsDomain, useProjectDomain, useProjectsDomain, useTasksDomain } from "../hooks/use-project-domain.js";
 import { trpc } from "../trpc.js";
 
 type SetupAssetKey = "code" | "template" | "experiment" | "reference";
@@ -105,12 +105,15 @@ export function App() {
   const [isCreatingProject, setIsCreatingProject] = useState(projects.length === 0);
   const selectedProject = projects.find((project) => project.id === selectedProjectId) ?? projects[0];
   const { project } = useProjectDomain(isCreatingProject ? undefined : selectedProject?.id);
-  const { assets } = useAssetsDomain(isCreatingProject ? undefined : selectedProject?.id);
+  const activeProjectId = isCreatingProject ? undefined : selectedProject?.id;
+  const { assets } = useAssetsDomain(activeProjectId);
+  const { tasks } = useTasksDomain(activeProjectId);
 
   const chooseRoot = trpc.projects.chooseRoot.useMutation();
   const chooseAssetPath = trpc.assets.choosePath.useMutation();
   const createProject = trpc.projects.create.useMutation();
   const registerAsset = trpc.assets.register.useMutation();
+  const startIntake = trpc.tasks.startIntake.useMutation();
 
   const [title, setTitle] = useState(defaultTitle);
   const [rootPath, setRootPath] = useState("F:/Scott/Agent/thesis-demo-project");
@@ -180,6 +183,8 @@ export function App() {
       });
     }
 
+    await startIntake.mutateAsync({ projectId: created.profile.id });
+
     setSelectedProjectId(created.profile.id);
     setIsCreatingProject(false);
     void utils.projects.snapshot.invalidate();
@@ -241,7 +246,7 @@ export function App() {
           setupPaths={setupPaths}
           selectedCount={selectedCount}
           setupError={setupError}
-          isBusy={createProject.isPending || registerAsset.isPending}
+          isBusy={createProject.isPending || registerAsset.isPending || startIntake.isPending}
           onTitleChange={setTitle}
           onChooseRoot={() => void selectProjectRoot()}
           onChooseAsset={(asset) => void selectSetupAsset(asset)}
@@ -252,6 +257,7 @@ export function App() {
           projectTitle={project?.profile.title ?? selectedProject?.title ?? "新建项目"}
           rootPath={project?.rootPath ?? selectedProject?.rootPath}
           assetsCount={assets.length}
+          tasks={tasks}
           chatInput={chatInput}
           onChatInputChange={setChatInput}
         />
@@ -343,20 +349,29 @@ function ProjectCreationView(props: ProjectCreationViewProps) {
   );
 }
 
+interface WorkspaceTaskItem {
+  id: string;
+  title: string;
+  detail: string;
+  status: AgentTaskStatus;
+}
+
 interface WorkspaceViewProps {
   projectTitle: string;
   rootPath: string | undefined;
   assetsCount: number;
+  tasks: WorkspaceTaskItem[];
   chatInput: string;
   onChatInputChange: (value: string) => void;
 }
 
+const taskColumns: Array<{ title: string; statuses: AgentTaskStatus[] }> = [
+  { title: "待执行", statuses: ["queued"] },
+  { title: "进行中", statuses: ["running"] },
+  { title: "已完成", statuses: ["completed"] },
+];
+
 function WorkspaceView(props: WorkspaceViewProps) {
-  const tasks = [
-    { title: "解析论文模板", status: "进行中", detail: "提取章节、格式和交付要求" },
-    { title: "阅读代码库", status: "待执行", detail: "梳理模块、技术路线和实现证据" },
-    { title: "生成论文画像", status: "待规划", detail: "确认研究问题、贡献点和章节结构" },
-  ];
 
   return (
     <>
@@ -421,46 +436,43 @@ function WorkspaceView(props: WorkspaceViewProps) {
 
         <section className="task-board">
           <header className="task-board-header">
-            <h2>任务 <span>{tasks.length}</span></h2>
+            <h2>任务 <span>{props.tasks.length}</span></h2>
             <MoreHorizontal size={18} />
           </header>
           <div className="task-columns">
-            {[
-              ["待规划", tasks.filter((task) => task.status === "待规划")],
-              ["待执行", tasks.filter((task) => task.status === "待执行")],
-              ["进行中", tasks.filter((task) => task.status === "进行中")],
-            ].map(([title, columnTasks]) => (
-              <section key={title as string} className="task-column">
-                <header>
-                  <div>
-                    <span className="status-dot" />
-                    <strong>{title as string}</strong>
-                    <small>{(columnTasks as typeof tasks).length}</small>
+            {taskColumns.map((column) => {
+              const columnTasks = props.tasks.filter((task) => column.statuses.includes(task.status));
+              return (
+                <section key={column.title} className="task-column">
+                  <header>
+                    <div>
+                      <span className="status-dot" />
+                      <strong>{column.title}</strong>
+                      <small>{columnTasks.length}</small>
+                    </div>
+                    <Plus size={17} />
+                  </header>
+                  <div className="task-stack">
+                    {columnTasks.length > 0 ? (
+                      columnTasks.map((task) => (
+                        <article key={task.id} className="task-card">
+                          <TerminalSquare size={17} />
+                          <div>
+                            <strong>{task.title}</strong>
+                            <p>{task.detail}</p>
+                          </div>
+                        </article>
+                      ))
+                    ) : (
+                      <div className="empty-column">暂无任务</div>
+                    )}
                   </div>
-                  <Plus size={17} />
-                </header>
-                <div className="task-stack">
-                  {(columnTasks as typeof tasks).length > 0 ? (
-                    (columnTasks as typeof tasks).map((task) => (
-                      <article key={task.title} className="task-card">
-                        <TerminalSquare size={17} />
-                        <div>
-                          <strong>{task.title}</strong>
-                          <p>{task.detail}</p>
-                        </div>
-                      </article>
-                    ))
-                  ) : (
-                    <div className="empty-column">暂无任务</div>
-                  )}
-                </div>
-              </section>
-            ))}
+                </section>
+              );
+            })}
           </div>
         </section>
       </aside>
     </>
   );
 }
-
-

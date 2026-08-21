@@ -109,6 +109,24 @@ export const appRouter = router({
       }),
   }),
 
+
+  tasks: router({
+    startIntake: publicProcedure
+      .input(projectIdInput)
+      .mutation(({ ctx, input }) => ctx.services.tasks.startProjectIntake(input.projectId)),
+
+    snapshot: publicProcedure
+      .input(projectIdInput)
+      .query(({ ctx, input }) => ctx.services.tasks.tasksSnapshot(input.projectId)),
+
+    live: publicProcedure.input(projectLiveInput).subscription(({ ctx, input }) =>
+      observable((emit) => {
+        for (const event of ctx.services.tasks.tasksLive(input.projectId, input.afterSeq)) emit.next(event);
+        return ctx.services.tasks.onTasksEvent(input.projectId, (event) => emit.next(event));
+      }),
+    ),
+  }),
+
   drafts: router({
     save: publicProcedure
       .input(projectIdInput.extend({ chapterId: z.string().min(1), content: z.string() }))
