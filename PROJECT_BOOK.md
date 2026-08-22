@@ -199,6 +199,22 @@ references/
 experiments/
 figures/
 ```
+
+## 8.2 SQLite Construction Principles
+
+存储演进参考塔罗（tarot）项目的数据库建设方案，作为后续数据库相关工作的长期约束：
+
+- 集中式 schema：所有建表 SQL 集中在独立 schema 文件中，并附设计意图注释；表结构变化必须同步更新建表定义。
+- 显式 migration：schema 变更必须同时提供幂等的显式 migration；使用 `data_migrations` 账本表记录已完成的一次性保数据迁移，防止重复执行。
+- 保留本地数据：数据库不兼容时保留用户数据并中止初始化，禁止自动删库重建。
+- Repository 分层：SQL 访问集中在按域划分的 Repository（构造注入 DatabaseSync），Service 只做业务编排和事件发射，router 不直接写 SQL。
+- 统一事件 outbox：所有订阅域事件走统一 events 表，按 (bucket_kind, bucket_id) 分桶，bucket_seq 桶内单调递增（Transactional Outbox 模式）。
+- 实体表独立：跨域归属一律走关系表，不为查询方便向实体表添加跨域外键。
+- 三条数据流分离：业务事实、Agent 与模型的对话事实流、运行时观察事件是三条独立数据流，不能互相代替。
+- 协作介质：平权 Agent 通过持久化产出物（Artifact）和任务事实协作，不走 Agent-to-Agent 直接 IPC。
+
+上述原则不要求照搬塔罗的业务表结构；塔罗的多协作场景实体模型只作为论文助手演进 agents、executions、artifacts 等表时的参考。
+
 ## 9. Main/Renderer Contract
 
 Renderer 与 Main 之间通过 tRPC over Electron IPC 通信。Renderer 只调用 typed client，不直接访问 Node API、文件系统、数据库或 PI SDK。
@@ -251,25 +267,55 @@ Contract 设计必须遵守：
 
 ## 11. Agent Roles
 
-### Thesis Architect Agent
+### Multi-Agent Principles
 
-负责论文画像、目录结构、章节目标、贡献表达和写作路线。
+本系统是平权多 Agent 系统，以下原则为长期约束：
 
-### Code Reader Agent
+- 所有 Agent 平权：不存在凌驾于其他 Agent 之上的特权调度者或指挥者；即使未来出现负责组织撰写的角色，也只是平权成员之一。
+- Agent 编制开放：角色定义（能力描述、prompt 配置、输入输出契约）是可增删改的注册表数据，新增角色不改代码。
+- 持久化协作：Agent 之间通过持久化事实层（任务、产出物、用户确认、事件流）协作，不走 Agent-to-Agent 直接 IPC；数据库即协作黑板。
+- 调度非 Agent 化：执行顺序由 Main 进程基建（任务依赖、产出物就绪状态）或用户显式触发决定，不由任何 Agent 指挥。
+- 溯源链代替指挥链：每个产出物必须记录生产者 Agent、输入来源、消费去向和时间，保证可追溯、可审计。
 
-负责阅读代码库，提炼系统架构、模块职责、关键算法、工程实现和可写入论文的实现细节。
+### Illustrative Roles (Open Registry)
 
-### Experiment Analyst Agent
+以下角色仅为说明多 Agent 性质的示例，不是固定编制；实际角色以 agents 注册表为准，可随论文写作需求扩展或裁撤。
+
+#### Deep Research Agent
+
+负责国内外研究现状等章节的资料收集，具备深度检索、文献阅读和研究综述整理能力。
+
+#### Code Reader Agent
+
+负责阅读用户代码库，提炼系统架构、模块职责、方法论和可写入论文的工程贡献。
+
+#### Experiment Analyst Agent
 
 负责分析实验结果，整理指标、对比、消融、图表需求和实验结论。
 
-### Literature Alignment Agent
+#### Diagram Agent
+
+负责绘制方法论结构图、流程图等论文插图。
+
+#### Literature Alignment Agent
 
 负责把已有参考文献和论文内容对齐，补充相关工作、方法依据和引用缺口。
 
-### Writing Reviewer Agent
+#### Thesis Writing Agent
 
-负责基于已确认材料生成章节草稿，并检查章节一致性、术语一致性和论证完整性。
+负责撰写科研/毕业论文语言文本，基于已确认材料生成章节草稿，并标记依据来源和待确认问题。
+
+#### Thesis Architect Agent
+
+负责论文画像、目录结构、章节目标和写作路线；与其他 Agent 平权。
+
+#### User Interaction Agent
+
+负责接收和整理用户的想法与意图，将其持久化为其他 Agent 可消费的事实。
+
+#### Writing Reviewer Agent
+
+负责检查章节一致性、术语一致性和论证完整性，产出审查发现。
 
 ## 12. Data Model Concepts
 
@@ -280,6 +326,9 @@ Contract 设计必须遵守：
 - Agent Task: 一次 Agent 工作流执行，包含 type、status、input、events、outputs、errors。
 - Draft: Markdown 章节草稿。
 - Review Report: 一致性审查报告和风险清单。
+- Agent Registry: Agent 角色定义，开放可扩展的数据记录，包含能力描述、prompt 配置和输入输出契约。
+- Artifact: Agent 产出物（文献卡片、方法论摘要、图、草稿片段等），记录生产者 Agent、输入来源、消费去向和到章节/论点的映射；是平权 Agent 的协作介质。
+- User Confirmation: 用户想法、输入和对关键内容（创新点、结论等）的确认状态；确认后才成为其他 Agent 可消费的事实。
 
 ## 13. Roadmap
 
@@ -434,3 +483,33 @@ Contract 设计必须遵守：
 - Reason: 先验证任务创建、状态推进、outbox 增量续传和 Renderer 看板消费链路，再接入 PI Agent SDK，可降低后续长任务和断线重放风险。
 - Impact: 任务运行时状态以 SQLite 为准；用户可见论文资产仍保留在文件项目空间中。后续 PI Adapter 应接入 `TaskService`，不要绕过任务表或裸 IPC。
 - Reversible: Partly. mock worker 可替换为真实 PI Agent workflow；任务表结构可迁移，但 snapshot/live contract 应保持稳定。
+### 2026-08-22: Adopt Peer Multi-Agent Architecture
+
+- Background: 论文撰写天然需要多角色分工（深度研究收集资料、代码阅读提炼方法论、绘图、撰写文本、接收用户想法等）；层级式指挥模型会引入单点、损害可追溯性，且角色清单无法提前固定。
+- Decision: 系统定位为平权多 Agent 系统：Agent 编制开放为注册表数据，不设特权 Orchestrator；Agent 通过持久化事实层（任务、产出物、用户确认）协作，调度由 Main 进程基建或用户触发承担；§11 按此重写，原五角色降级为示例。
+- Reason: 平权 + 持久化协作介质保证可追溯、可恢复和可扩展，与“引用真实性、用户确认优先、可追溯优先”的风险原则一致；角色开放避免早期把编制写死。
+- Impact: 数据库需演进 agents 注册表、executions、artifacts、用户确认等表；PI Adapter 按任务产出 Artifact 并写回事实层；后续新 Agent 一律以注册表记录接入。
+- Reversible: Partly. 具体角色可增删，但平权和持久化协作两条原则保持稳定。
+### 2026-08-22: Reference Tarot Database Approach for SQLite Evolution
+
+- Background: 当前 schema 内联在 AppDatabase 且只有 CREATE TABLE IF NOT EXISTS，给旧库加列会直接报错；Service 直接写 SQL；同时系统确定走向平权多 Agent，需要演进协作事实层。
+- Decision: SQLite 演进参考塔罗项目的数据库建设方案：集中式 schema 文件、显式幂等 migration + data_migrations 账本、Repository 分层、统一 outbox、跨域归属走关系表、三条数据流分离；原则固化为 §8.2。
+- Reason: 塔罗已在多 Agent 桌面应用中验证该方案可行，其“保留本地数据、禁止自动删库重建”与本项目“可恢复优先”原则一致；平权多 Agent 的协作状态必须以持久化事实承载，正是该方案的核心经验。
+- Impact: PI SDK 集成前先补 migration 基建与 Repository 分层；后续新增表必须同时更新 schema 文件与显式 migration；不照搬塔罗业务表结构，只借鉴基建与设计原则。
+- Reversible: Partly. migration 与分层的具体实现可调整，但保留用户数据、集中 schema 的原则保持稳定。
+
+### 2026-08-22: Materialize Tarot-style Database Construction
+
+- Background: 上一条决策只固化了原则；本项目无存量数据，可以放开手脚全面对齐塔罗约定，一次性建好平权多 Agent 的协作事实层。
+- Decision: 按塔罗范式重建 SQLite 层：集中式 `src/main/db/schema.ts`（13 张表）、显式 migration 账本（初始为空）、启动 `assertCurrentSchema` 校验、`src/main/repositories/` 全量 Repository 分层、composition root 统一装配；废弃 `event_outbox` / `ai_stream_outbox`，分别重建为统一 `events` 事件流（事件字段 `eventType` 更名 `kind` 并新增 `refId`）与 transcript 对话事实流（`runs` / `transcript_items` / `runtime_events`，transcript_id 直接取 execution.id）；时间戳 DB 侧统一 INTEGER epoch 毫秒（domain 接口保持 ISO，repository 边界转换）；ID 统一 `createId(prefix)` 生成的 TEXT 短 id。
+- Reason: 无存量数据意味着没有迁移包袱，直接继承塔罗完整设计比做兼容层更彻底；三条数据流分离（业务事实 / events outbox / transcript）为 Milestone 4 的 PI Adapter 留好接口。
+- Impact: Renderer 只消费 `bucketSeq`，不受改名影响；新域（agents/executions/artifacts/user facts/transcript）本次只到 Repository + 测试层，暂不接 tRPC，留给 Milestone 4；另外为解开本机（无相邻 `../pi` 源码）的安装死锁，四个 PI `file:` 依赖临时移入 `optionalDependencies`，PI Adapter 接入前需恢复为正式依赖。
+- Reversible: Partly. events/transcript 表结构与字段命名可按需演进（走显式 migration），但三条数据流分离、INTEGER 时间戳、Repository 分层三条约定保持稳定。
+
+### 2026-08-22: Rehearse Agent Collaboration with Mock Execution Layer
+
+- Background: 数据库事实层已就位但没有写入方；直接接 PI SDK 又被依赖源码缺失阻塞，而平权多 Agent 的协作流需要尽早端到端验证。
+- Decision: 新增 ExecutionService 以 mock runner 驱动完整协作链：启动执行写 executions → mock 对话写 transcript 三表（provider='mock'）→ 产出 artifacts（kind 由 role 映射，source_refs 承载溯源）→ writing 类 Agent 追加 user_confirmations 确认门；全程经 events outbox 发事件（execution.started / artifact.created / execution.completed / confirmation.requested / confirmation.decided，桶为 executions/{projectId}）；agents 注册表在 composition root 启动时幂等播种 5 个 builtin Agent（按 name 查重，删除后不复活）；工作区新增“Agent 协作”面板（注册表启停、发起执行、时间线、产出物、确认门）。
+- Reason: mock runner 就是 M4 PI Adapter 的骨架——届时只替换执行体，repository 写库路径与事件语义不变；先用 mock 验证契约符合项目“mock 先行”节奏（同 M3）。
+- Impact: tRPC 新增 agents/executions 两个 router；确认门拒绝仅记录状态不联动产出物（语义留 M4）；task_executions 关联暂不接 UI；mock 执行不可取消（同 TaskService mock 约定）。
+- Reversible: Yes. mock runner 整体可被 PI Adapter 替换；事件词汇与播种清单属数据/配置层，可随 M4 调整。
