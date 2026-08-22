@@ -1,6 +1,6 @@
 import type { AgentTask, AssetInventory, ProjectSummary, RegisterAssetInput } from "../../domain/index.js";
 import { LocalProjectStorage } from "../../storage/index.js";
-import type { AppDatabase } from "../db/app-database.js";
+import type { ProjectRegistryRepository } from "../repositories/project-registry-repository.js";
 import type { OutboxEvent } from "./outbox-service.js";
 import { OutboxService } from "./outbox-service.js";
 
@@ -33,18 +33,18 @@ export interface AssetsSnapshot {
 interface ProjectRow {
   id: string;
   title: string;
-  root_path: string;
-  created_at: string;
-  updated_at: string;
+  rootPath: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 function mapProjectRow(row: ProjectRow): ProjectRegistryItem {
   return {
     id: row.id,
     title: row.title,
-    rootPath: row.root_path,
-    createdAt: new Date(row.created_at),
-    updatedAt: new Date(row.updated_at),
+    rootPath: row.rootPath,
+    createdAt: new Date(row.createdAt),
+    updatedAt: new Date(row.updatedAt),
   };
 }
 
@@ -52,7 +52,7 @@ export class ProjectService {
   private readonly storage = new LocalProjectStorage();
 
   constructor(
-    private readonly database: AppDatabase,
+    private readonly registry: ProjectRegistryRepository,
     private readonly outbox: OutboxService,
   ) {}
 
@@ -163,11 +163,13 @@ export class ProjectService {
 
   private upsertProjectRegistry(project: ProjectSummary, reason: "project.created" | "project.opened"): void {
     const timestamp = new Date().toISOString();
-    this.database.db
-      .prepare(
-        "INSERT INTO projects (id, title, root_path, created_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title = excluded.title, root_path = excluded.root_path, updated_at = excluded.updated_at",
-      )
-      .run(project.profile.id, project.profile.title, project.rootPath, project.profile.createdAt, timestamp);
+    this.registry.upsertProject({
+      id: project.profile.id,
+      title: project.profile.title,
+      rootPath: project.rootPath,
+      createdAt: project.profile.createdAt,
+      updatedAt: timestamp,
+    });
 
     this.outbox.append({ kind: "projects", id: "all" }, "project.upserted", {
       id: project.profile.id,
@@ -182,17 +184,10 @@ export class ProjectService {
   }
 
   private listProjects(): ProjectRegistryItem[] {
-    const rows = this.database.db
-      .prepare("SELECT id, title, root_path, created_at, updated_at FROM projects ORDER BY updated_at DESC")
-      .all() as unknown as ProjectRow[];
-    return rows.map(mapProjectRow);
+    return this.registry.listProjects().map(mapProjectRow);
   }
 
   private getRegistryItem(projectId: string): ProjectRegistryItem {
-    const row = this.database.db
-      .prepare("SELECT id, title, root_path, created_at, updated_at FROM projects WHERE id = ?")
-      .get(projectId) as ProjectRow | undefined;
-    if (row === undefined) throw new Error(`Project not found: ${projectId}`);
-    return mapProjectRow(row);
+    return mapProjectRow(this.registry.getProject(projectId));
   }
 }

@@ -1,10 +1,14 @@
 ﻿import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { readTableColumnNames, readTableIndexNames, runExplicitMigrations } from "./migrations.js";
+import { schemaSql } from "./schema.js";
 
 export interface AppDatabaseOptions {
   appDataPath: string;
 }
+
+const databaseFileName = "thesis-assistant.sqlite3";
 
 export class AppDatabase {
   readonly path: string;
@@ -12,71 +16,194 @@ export class AppDatabase {
 
   constructor(options: AppDatabaseOptions) {
     mkdirSync(options.appDataPath, { recursive: true });
-    this.path = path.join(options.appDataPath, "thesis-assistant.db");
-    this.db = new DatabaseSync(this.path);
-    this.db.exec("PRAGMA journal_mode = WAL");
-    this.db.exec("PRAGMA foreign_keys = ON");
-    this.migrate();
+    this.path = path.join(options.appDataPath, databaseFileName);
+    this.db = openInitializedDatabase(this.path);
   }
 
   close(): void {
     this.db.close();
   }
+}
 
-  private migrate(): void {
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS projects (
-        id TEXT PRIMARY KEY,
-        title TEXT NOT NULL,
-        root_path TEXT NOT NULL UNIQUE,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      );
+function openInitializedDatabase(dbPath: string): DatabaseSync {
+  const db = new DatabaseSync(dbPath, { timeout: 5000 });
+  try {
+    db.exec("PRAGMA journal_mode = WAL;");
+    db.exec("PRAGMA foreign_keys = ON;");
+    runExplicitMigrations(db);
+    db.exec(schemaSql);
+    assertCurrentSchema(db);
+    return db;
+  } catch (error) {
+    closeDatabase(db);
+    throw new Error("初始化本地数据库失败，本地数据已保留；请先执行显式 schema migration 后重试", {
+      cause: error,
+    });
+  }
+}
 
-      CREATE TABLE IF NOT EXISTS event_outbox (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        bucket_kind TEXT NOT NULL,
-        bucket_id TEXT NOT NULL,
-        bucket_seq INTEGER NOT NULL,
-        event_type TEXT NOT NULL,
-        payload_json TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        UNIQUE(bucket_kind, bucket_id, bucket_seq)
-      );
+function closeDatabase(db: DatabaseSync): void {
+  try {
+    db.close();
+  } catch {
+    // 初始化失败时仍尽力释放连接，保留数据库文件供后续迁移或排查。
+  }
+}
 
-      CREATE INDEX IF NOT EXISTS idx_event_outbox_bucket_seq
-        ON event_outbox(bucket_kind, bucket_id, bucket_seq);
+interface SchemaExpectation {
+  tableName: string;
+  requiredColumns: string[];
+  requiredIndexes?: string[];
+}
 
-      CREATE TABLE IF NOT EXISTS ai_stream_outbox (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        session_id TEXT NOT NULL,
-        stream_seq INTEGER NOT NULL,
-        event_type TEXT NOT NULL,
-        payload_json TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        UNIQUE(session_id, stream_seq)
-      );
+const schemaExpectations: SchemaExpectation[] = [
+  {
+    tableName: "data_migrations",
+    requiredColumns: ["id", "completed_at", "metadata_json"],
+  },
+  {
+    tableName: "projects",
+    requiredColumns: ["id", "title", "root_path", "created_at", "updated_at"],
+  },
+  {
+    tableName: "tasks",
+    requiredColumns: [
+      "id",
+      "project_id",
+      "type",
+      "title",
+      "detail",
+      "status",
+      "input_json",
+      "output_json",
+      "error",
+      "created_at",
+      "updated_at",
+    ],
+    requiredIndexes: ["idx_tasks_project_status"],
+  },
+  {
+    tableName: "agents",
+    requiredColumns: [
+      "id",
+      "name",
+      "role",
+      "description",
+      "source",
+      "prompt_config_json",
+      "input_contract_json",
+      "output_contract_json",
+      "enabled",
+      "created_at",
+      "updated_at",
+    ],
+  },
+  {
+    tableName: "executions",
+    requiredColumns: [
+      "id",
+      "project_id",
+      "agent_id",
+      "status",
+      "input_json",
+      "output_json",
+      "error",
+      "started_at",
+      "completed_at",
+      "created_at",
+      "updated_at",
+    ],
+    requiredIndexes: ["idx_executions_project_status"],
+  },
+  {
+    tableName: "task_executions",
+    requiredColumns: ["task_id", "execution_id"],
+  },
+  {
+    tableName: "artifacts",
+    requiredColumns: [
+      "id",
+      "project_id",
+      "agent_id",
+      "execution_id",
+      "kind",
+      "title",
+      "content_ref_json",
+      "source_refs_json",
+      "chapter_ref",
+      "status",
+      "created_at",
+      "updated_at",
+    ],
+    requiredIndexes: ["idx_artifacts_project_kind"],
+  },
+  {
+    tableName: "user_inputs",
+    requiredColumns: ["id", "project_id", "content", "status", "created_at", "updated_at"],
+    requiredIndexes: ["idx_user_inputs_project"],
+  },
+  {
+    tableName: "user_confirmations",
+    requiredColumns: [
+      "id",
+      "project_id",
+      "artifact_id",
+      "subject",
+      "question",
+      "status",
+      "note",
+      "decided_at",
+      "created_at",
+      "updated_at",
+    ],
+    requiredIndexes: ["idx_user_confirmations_project"],
+  },
+  {
+    tableName: "events",
+    requiredColumns: ["id", "bucket_kind", "bucket_id", "bucket_seq", "kind", "ref_id", "payload_json", "created_at"],
+    requiredIndexes: ["idx_events_bucket_seq", "idx_events_kind"],
+  },
+  {
+    tableName: "runs",
+    requiredColumns: [
+      "id",
+      "transcript_id",
+      "provider",
+      "provider_session_id",
+      "status",
+      "input_tokens",
+      "output_tokens",
+      "created_at",
+      "updated_at",
+    ],
+    requiredIndexes: ["idx_runs_transcript"],
+  },
+  {
+    tableName: "transcript_items",
+    requiredColumns: ["id", "transcript_id", "run_id", "seq", "role", "type", "content_json", "status", "created_at"],
+    requiredIndexes: ["idx_transcript_items_transcript_seq"],
+  },
+  {
+    tableName: "runtime_events",
+    requiredColumns: ["id", "transcript_id", "run_id", "seq", "type", "payload_json", "created_at"],
+    requiredIndexes: ["idx_runtime_events_transcript_seq"],
+  },
+];
 
-      CREATE INDEX IF NOT EXISTS idx_ai_stream_outbox_session_seq
-        ON ai_stream_outbox(session_id, stream_seq);
+function assertCurrentSchema(db: DatabaseSync): void {
+  for (const expectation of schemaExpectations) {
+    const columns = readTableColumnNames(db, expectation.tableName);
+    for (const column of expectation.requiredColumns) {
+      if (!columns.has(column)) {
+        throw new Error(`数据库表 ${expectation.tableName} 缺少列 ${column}`);
+      }
+    }
 
-      CREATE TABLE IF NOT EXISTS tasks (
-        id TEXT PRIMARY KEY,
-        project_id TEXT NOT NULL,
-        type TEXT NOT NULL,
-        title TEXT NOT NULL,
-        detail TEXT NOT NULL,
-        status TEXT NOT NULL,
-        input_json TEXT NOT NULL,
-        output_json TEXT NOT NULL,
-        error TEXT,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_tasks_project_status
-        ON tasks(project_id, status, updated_at);
-    `);
+    const indexes = readTableIndexNames(db, expectation.tableName);
+    for (const indexName of expectation.requiredIndexes ?? []) {
+      if (!indexes.has(indexName)) {
+        throw new Error(`数据库表 ${expectation.tableName} 缺少索引 ${indexName}`);
+      }
+    }
   }
 }

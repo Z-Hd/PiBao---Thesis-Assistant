@@ -13,10 +13,6 @@
     "test": "tsx --test test/**/*.test.ts"
   },
   "dependencies": {
-    "@earendil-works/pi-agent-core": "file:../pi/packages/agent",
-    "@earendil-works/pi-ai": "file:../pi/packages/ai",
-    "@earendil-works/pi-coding-agent": "file:../pi/packages/coding-agent",
-    "@earendil-works/pi-tui": "file:../pi/packages/tui",
     "@tanstack/react-query": "^5.101.4",
     "@trpc/client": "^11.18.0",
     "@trpc/react-query": "^11.18.0",
@@ -33,6 +29,12 @@
     "trpc-electron": "^0.1.2",
     "vite": "^7.3.6",
     "zod": "^4.4.3"
+  },
+  "optionalDependencies": {
+    "@earendil-works/pi-agent-core": "file:../pi/packages/agent",
+    "@earendil-works/pi-ai": "file:../pi/packages/ai",
+    "@earendil-works/pi-coding-agent": "file:../pi/packages/coding-agent",
+    "@earendil-works/pi-tui": "file:../pi/packages/tui"
   },
   "devDependencies": {
     "@types/node": "24.12.4",

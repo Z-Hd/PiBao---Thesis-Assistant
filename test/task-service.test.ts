@@ -4,6 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { AppDatabase } from "../src/main/db/app-database.js";
+import { OutboxRepository } from "../src/main/repositories/outbox-repository.js";
+import { ProjectRegistryRepository } from "../src/main/repositories/project-registry-repository.js";
+import { TaskRepository } from "../src/main/repositories/task-repository.js";
 import { OutboxService } from "../src/main/services/outbox-service.js";
 import { ProjectService } from "../src/main/services/project-service.js";
 import { TaskService } from "../src/main/services/task-service.js";
@@ -17,9 +20,9 @@ let tasks: TaskService;
 beforeEach(async () => {
   tempRoot = await mkdtemp(path.join(os.tmpdir(), "thesis-task-service-"));
   database = new AppDatabase({ appDataPath: path.join(tempRoot, "app-data") });
-  outbox = new OutboxService(database);
-  projects = new ProjectService(database, outbox);
-  tasks = new TaskService(database, outbox, projects, { autoRunMock: false });
+  outbox = new OutboxService(new OutboxRepository(database));
+  projects = new ProjectService(new ProjectRegistryRepository(database), outbox);
+  tasks = new TaskService(new TaskRepository(database), outbox, projects, { autoRunMock: false });
 });
 
 afterEach(async () => {
@@ -51,7 +54,7 @@ describe("TaskService", () => {
 
     const replayed = tasks.tasksLive(project.profile.id, 0);
     assert.deepEqual(
-      replayed.map((event) => event.eventType),
+      replayed.map((event) => event.kind),
       ["task.created", "task.created", "task.created", "tasks.intake.started"],
     );
   });
@@ -66,7 +69,7 @@ describe("TaskService", () => {
     assert.equal(updated.status, "completed");
     assert.deepEqual(updated.output, { summary: "done" });
     const latestEvent = tasks.tasksLive(project.profile.id, 4).at(-1);
-    assert.equal(latestEvent?.eventType, "task.status.changed");
+    assert.equal(latestEvent?.kind, "task.status.changed");
     assert.deepEqual(latestEvent?.payload, {
       projectId: project.profile.id,
       taskId: firstTask.id,

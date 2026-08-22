@@ -11,6 +11,7 @@ import type {
   ThesisAsset,
   ThesisProfile,
 } from "../domain/index.js";
+import { createId } from "../main/db/row-helpers.js";
 
 export interface CreateProjectInput {
   rootPath: string;
@@ -63,10 +64,6 @@ const defaultTasks: AgentTaskLog = {
 
 function nowIso(): string {
   return new Date().toISOString();
-}
-
-function createId(prefix: string): string {
-  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 function ensureSafeSegment(value: string, label: string): void {

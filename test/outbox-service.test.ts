@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { AppDatabase } from "../src/main/db/app-database.js";
+import { OutboxRepository } from "../src/main/repositories/outbox-repository.js";
 import { OutboxService } from "../src/main/services/outbox-service.js";
 
 let tempRoot: string;
@@ -13,7 +14,7 @@ let outbox: OutboxService;
 beforeEach(async () => {
   tempRoot = await mkdtemp(path.join(os.tmpdir(), "thesis-outbox-"));
   database = new AppDatabase({ appDataPath: tempRoot });
-  outbox = new OutboxService(database);
+  outbox = new OutboxService(new OutboxRepository(database));
 });
 
 afterEach(async () => {

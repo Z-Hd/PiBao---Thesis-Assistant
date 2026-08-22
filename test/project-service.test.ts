@@ -5,6 +5,8 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { LocalProjectStorage } from "../src/storage/index.js";
 import { AppDatabase } from "../src/main/db/app-database.js";
+import { OutboxRepository } from "../src/main/repositories/outbox-repository.js";
+import { ProjectRegistryRepository } from "../src/main/repositories/project-registry-repository.js";
 import { OutboxService } from "../src/main/services/outbox-service.js";
 import { ProjectService } from "../src/main/services/project-service.js";
 
@@ -16,8 +18,8 @@ let projects: ProjectService;
 beforeEach(async () => {
   tempRoot = await mkdtemp(path.join(os.tmpdir(), "thesis-project-service-"));
   database = new AppDatabase({ appDataPath: path.join(tempRoot, "app-data") });
-  outbox = new OutboxService(database);
-  projects = new ProjectService(database, outbox);
+  outbox = new OutboxService(new OutboxRepository(database));
+  projects = new ProjectService(new ProjectRegistryRepository(database), outbox);
 });
 
 afterEach(async () => {
@@ -41,7 +43,7 @@ describe("ProjectService", () => {
 
     const projectEvents = projects.projectLive(project.profile.id, 0);
     assert.equal(projectEvents.length, 1);
-    assert.equal(projectEvents[0]?.eventType, "project.snapshot.changed");
+    assert.equal(projectEvents[0]?.kind, "project.snapshot.changed");
     assert.deepEqual(projectEvents[0]?.payload, { id: project.profile.id, reason: "project.created" });
   });
 
@@ -55,7 +57,7 @@ describe("ProjectService", () => {
     assert.equal(opened.profile.id, existing.profile.id);
     assert.equal(opened.profile.title, "Existing Thesis");
     assert.equal(projects.projectsSnapshot().items[0]?.rootPath, opened.rootPath);
-    assert.equal(projects.projectLive(opened.profile.id, 0)[0]?.eventType, "project.snapshot.changed");
+    assert.equal(projects.projectLive(opened.profile.id, 0)[0]?.kind, "project.snapshot.changed");
   });
 
   it("saves and reads drafts through the service layer", async () => {
@@ -70,7 +72,7 @@ describe("ProjectService", () => {
     assert.equal(saved.draftPath, "draft/chapter-1-introduction.md");
     assert.equal(loaded.content, "# Introduction\n");
     const latestEvent = projects.projectLive(project.profile.id, 1).at(-1);
-    assert.equal(latestEvent?.eventType, "draft.saved");
+    assert.equal(latestEvent?.kind, "draft.saved");
   });
 
   it("registers assets through the service layer", async () => {
@@ -86,10 +88,10 @@ describe("ProjectService", () => {
 
     assert.equal(loaded.inventory.assets[0]?.id, asset.id);
     assert.equal(loaded.inventory.assets[0]?.title, "Core paper");
-    assert.equal(projects.projectLive(project.profile.id, 1).at(-1)?.eventType, "asset.registered");
+    assert.equal(projects.projectLive(project.profile.id, 1).at(-1)?.kind, "asset.registered");
     const assetsSnapshot = await projects.assetsSnapshot(project.profile.id);
     assert.equal(assetsSnapshot.inventory.assets.length, 1);
     assert.equal(assetsSnapshot.cursor, 1);
-    assert.equal(projects.assetsLive(project.profile.id, 0)[0]?.eventType, "asset.registered");
+    assert.equal(projects.assetsLive(project.profile.id, 0)[0]?.kind, "asset.registered");
   });
 });

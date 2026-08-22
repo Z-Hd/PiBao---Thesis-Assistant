@@ -1,5 +1,5 @@
 ﻿import type { AgentTaskStatus, AgentTaskType } from "../../domain/index.js";
-import type { AppDatabase } from "../db/app-database.js";
+import type { TaskRepository, TaskRow } from "../repositories/task-repository.js";
 import type { OutboxEvent } from "./outbox-service.js";
 import { OutboxService } from "./outbox-service.js";
 import type { ProjectService } from "./project-service.js";
@@ -27,20 +27,6 @@ export interface TasksSnapshot {
 export interface TaskServiceOptions {
   autoRunMock?: boolean;
   mockStepDelayMs?: number;
-}
-
-interface TaskRow {
-  id: string;
-  project_id: string;
-  type: AgentTaskType;
-  title: string;
-  detail: string;
-  status: AgentTaskStatus;
-  input_json: string;
-  output_json: string;
-  error: string | null;
-  created_at: string;
-  updated_at: string;
 }
 
 interface IntakeTaskSeed {
@@ -71,31 +57,15 @@ const intakeTaskSeeds: IntakeTaskSeed[] = [
   },
 ];
 
-function nowIso(): string {
-  return new Date().toISOString();
-}
-
-function createId(prefix: string): string {
-  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
 function tasksBucket(projectId: string) {
   return { kind: "tasks", id: projectId };
 }
 
-function mapTaskRow(row: TaskRow): TaskItem {
+function mapTaskDates(task: TaskRow): TaskItem {
   return {
-    id: row.id,
-    projectId: row.project_id,
-    type: row.type,
-    title: row.title,
-    detail: row.detail,
-    status: row.status,
-    input: JSON.parse(row.input_json) as Record<string, unknown>,
-    output: JSON.parse(row.output_json) as Record<string, unknown>,
-    ...(row.error !== null ? { error: row.error } : {}),
-    createdAt: new Date(row.created_at),
-    updatedAt: new Date(row.updated_at),
+    ...task,
+    createdAt: new Date(task.createdAt),
+    updatedAt: new Date(task.updatedAt),
   };
 }
 
@@ -104,7 +74,7 @@ export class TaskService {
   private readonly mockStepDelayMs: number;
 
   constructor(
-    private readonly database: AppDatabase,
+    private readonly tasks: TaskRepository,
     private readonly outbox: OutboxService,
     private readonly projects: ProjectService,
     options: TaskServiceOptions = {},
@@ -160,12 +130,7 @@ export class TaskService {
   }
 
   listTasks(projectId: string): TaskItem[] {
-    const rows = this.database.db
-      .prepare(
-        "SELECT id, project_id, type, title, detail, status, input_json, output_json, error, created_at, updated_at FROM tasks WHERE project_id = ? ORDER BY created_at ASC",
-      )
-      .all(projectId) as unknown as TaskRow[];
-    return rows.map(mapTaskRow);
+    return this.tasks.listByProject(projectId).map(mapTaskDates);
   }
 
   updateTaskStatus(
@@ -175,11 +140,7 @@ export class TaskService {
     output: Record<string, unknown> = {},
     error?: string,
   ): TaskItem {
-    const timestamp = nowIso();
-    const result = this.database.db
-      .prepare("UPDATE tasks SET status = ?, output_json = ?, error = ?, updated_at = ? WHERE project_id = ? AND id = ?")
-      .run(status, JSON.stringify(output), error ?? null, timestamp, projectId, taskId);
-    if (result.changes === 0) throw new Error(`Task not found: ${taskId}`);
+    this.tasks.updateStatus(projectId, taskId, status, output, error);
 
     const task = this.getTask(projectId, taskId);
     this.outbox.append(tasksBucket(projectId), "task.status.changed", {
@@ -199,44 +160,18 @@ export class TaskService {
     status: AgentTaskStatus;
     input: Record<string, unknown>;
   }): TaskItem {
-    const timestamp = nowIso();
-    const id = createId("task");
-    this.database.db
-      .prepare(
-        "INSERT INTO tasks (id, project_id, type, title, detail, status, input_json, output_json, error, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      )
-      .run(
-        id,
-        input.projectId,
-        input.type,
-        input.title,
-        input.detail,
-        input.status,
-        JSON.stringify(input.input),
-        JSON.stringify({}),
-        null,
-        timestamp,
-        timestamp,
-      );
-
-    const task = this.getTask(input.projectId, id);
+    const task = this.tasks.insertTask(input);
     this.outbox.append(tasksBucket(input.projectId), "task.created", {
       projectId: input.projectId,
-      taskId: id,
+      taskId: task.id,
       status: input.status,
       title: input.title,
     });
-    return task;
+    return mapTaskDates(task);
   }
 
   private getTask(projectId: string, taskId: string): TaskItem {
-    const row = this.database.db
-      .prepare(
-        "SELECT id, project_id, type, title, detail, status, input_json, output_json, error, created_at, updated_at FROM tasks WHERE project_id = ? AND id = ?",
-      )
-      .get(projectId, taskId) as TaskRow | undefined;
-    if (row === undefined) throw new Error(`Task not found: ${taskId}`);
-    return mapTaskRow(row);
+    return mapTaskDates(this.tasks.getTask(projectId, taskId));
   }
 
   private scheduleMockIntake(projectId: string, taskIds: string[]): void {

@@ -1,100 +1,71 @@
 import { EventEmitter } from "node:events";
-import type { AppDatabase } from "../db/app-database.js";
+import type { EventBucket, OutboxRepository } from "../repositories/outbox-repository.js";
 
-export interface EventBucket {
-  kind: string;
-  id: string;
-}
+// ============================================================================
+// OutboxService：事件 outbox 的订阅分发层
+// ----------------------------------------------------------------------------
+// 持久化全部委托 OutboxRepository；本层只负责 EventEmitter 实时通知。
+// ============================================================================
+
+export type { EventBucket };
 
 export interface OutboxEvent<TPayload = unknown> {
-  id: number;
+  id: string;
   bucketKind: string;
   bucketId: string;
   bucketSeq: number;
-  eventType: string;
+  kind: string;
+  refId?: string;
   payload: TPayload;
   createdAt: Date;
-}
-
-interface OutboxRow {
-  id: number;
-  bucket_kind: string;
-  bucket_id: string;
-  bucket_seq: number;
-  event_type: string;
-  payload_json: string;
-  created_at: string;
 }
 
 function bucketKey(bucket: EventBucket): string {
   return `${bucket.kind}:${bucket.id}`;
 }
 
-function mapRow(row: OutboxRow): OutboxEvent {
-  return {
-    id: row.id,
-    bucketKind: row.bucket_kind,
-    bucketId: row.bucket_id,
-    bucketSeq: row.bucket_seq,
-    eventType: row.event_type,
-    payload: JSON.parse(row.payload_json) as unknown,
-    createdAt: new Date(row.created_at),
-  };
-}
-
 export class OutboxService {
   private readonly emitter = new EventEmitter();
 
-  constructor(private readonly database: AppDatabase) {}
+  constructor(private readonly outbox: OutboxRepository) {}
 
-  append(bucket: EventBucket, eventType: string, payload: unknown): OutboxEvent {
-    const now = new Date().toISOString();
-    let event: OutboxEvent;
-    this.database.db.exec("BEGIN IMMEDIATE");
-    try {
-      const current = this.database.db
-        .prepare("SELECT COALESCE(MAX(bucket_seq), 0) AS seq FROM event_outbox WHERE bucket_kind = ? AND bucket_id = ?")
-        .get(bucket.kind, bucket.id) as { seq: number };
-      const nextSeq = current.seq + 1;
+  append(bucket: EventBucket, kind: string, payload: unknown, refId?: string): OutboxEvent {
+    const row = this.outbox.append({
+      bucket,
+      kind,
+      payload: payload as Record<string, unknown>,
+      ...(refId !== undefined ? { refId } : {}),
+    });
 
-      const result = this.database.db
-        .prepare(
-          "INSERT INTO event_outbox (bucket_kind, bucket_id, bucket_seq, event_type, payload_json, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-        )
-        .run(bucket.kind, bucket.id, nextSeq, eventType, JSON.stringify(payload), now);
-
-      event = {
-        id: Number(result.lastInsertRowid),
-        bucketKind: bucket.kind,
-        bucketId: bucket.id,
-        bucketSeq: nextSeq,
-        eventType,
-        payload,
-        createdAt: new Date(now),
-      };
-      this.database.db.exec("COMMIT");
-    } catch (error) {
-      this.database.db.exec("ROLLBACK");
-      throw error;
-    }
+    const event: OutboxEvent = {
+      id: row.id,
+      bucketKind: row.bucketKind,
+      bucketId: row.bucketId,
+      bucketSeq: row.bucketSeq,
+      kind: row.kind,
+      ...(row.refId !== undefined ? { refId: row.refId } : {}),
+      payload,
+      createdAt: new Date(row.createdAt),
+    };
     this.emitter.emit(bucketKey(bucket), event);
     return event;
   }
 
   latestSeq(bucket: EventBucket): number {
-    const row = this.database.db
-      .prepare("SELECT COALESCE(MAX(bucket_seq), 0) AS seq FROM event_outbox WHERE bucket_kind = ? AND bucket_id = ?")
-      .get(bucket.kind, bucket.id) as { seq: number };
-    return row.seq;
+    return this.outbox.lastSeq(bucket);
   }
 
   listAfter(bucket: EventBucket, afterSeq: number): OutboxEvent[] {
-    const rows = this.database.db
-      .prepare(
-        "SELECT id, bucket_kind, bucket_id, bucket_seq, event_type, payload_json, created_at FROM event_outbox WHERE bucket_kind = ? AND bucket_id = ? AND bucket_seq > ? ORDER BY bucket_seq ASC",
-      )
-      .all(bucket.kind, bucket.id, afterSeq) as unknown as OutboxRow[];
-    return rows.map(mapRow);
+    return this.outbox.listAfter(bucket, afterSeq).map((row) => ({
+      id: row.id,
+      bucketKind: row.bucketKind,
+      bucketId: row.bucketId,
+      bucketSeq: row.bucketSeq,
+      kind: row.kind,
+      ...(row.refId !== undefined ? { refId: row.refId } : {}),
+      payload: row.payload,
+      createdAt: new Date(row.createdAt),
+    }));
   }
 
   subscribe(bucket: EventBucket, listener: (event: OutboxEvent) => void): () => void {
