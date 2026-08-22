@@ -118,3 +118,37 @@ export function useTasksDomain(projectId: string | undefined) {
     [snapshot.data?.items, snapshot.data?.cursor, snapshot.isLoading, snapshot.error, snapshot.refetch, liveCursor],
   );
 }
+
+export function useExecutionsDomain(projectId: string | undefined) {
+  const utils = trpc.useUtils();
+  const snapshot = trpc.executions.snapshot.useQuery({ projectId: projectId ?? "" }, { enabled: projectId !== undefined });
+  const [liveCursor, setLiveCursor] = useState(0);
+  const afterSeq = snapshot.data?.cursor ?? liveCursor;
+
+  trpc.executions.live.useSubscription(
+    { projectId: projectId ?? "", afterSeq },
+    {
+      enabled: projectId !== undefined && snapshot.data !== undefined,
+      onData(event) {
+        const outboxEvent = event as OutboxEvent;
+        setLiveCursor((current) => Math.max(current, outboxEvent.bucketSeq));
+        void snapshot.refetch();
+        if (projectId !== undefined) {
+          void utils.executions.artifacts.invalidate({ projectId });
+          void utils.executions.pendingConfirmations.invalidate({ projectId });
+        }
+      },
+    },
+  );
+
+  return useMemo(
+    () => ({
+      executions: snapshot.data?.items ?? [],
+      cursor: Math.max(snapshot.data?.cursor ?? 0, liveCursor),
+      isLoading: snapshot.isLoading,
+      error: snapshot.error,
+      refetch: snapshot.refetch,
+    }),
+    [snapshot.data?.items, snapshot.data?.cursor, snapshot.isLoading, snapshot.error, snapshot.refetch, liveCursor],
+  );
+}

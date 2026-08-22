@@ -136,6 +136,67 @@ export const appRouter = router({
       .input(projectIdInput.extend({ chapterId: z.string().min(1) }))
       .query(({ ctx, input }) => ctx.services.projects.getDraft(input.projectId, input.chapterId)),
   }),
+
+  agents: router({
+    list: publicProcedure
+      .input(z.object({ includeDisabled: z.boolean().optional() }))
+      .query(({ ctx, input }) =>
+        ctx.services.executions.listAgents(
+          ...(input.includeDisabled !== undefined ? [{ includeDisabled: input.includeDisabled }] : []),
+        ),
+      ),
+
+    toggle: publicProcedure
+      .input(z.object({ agentId: z.string().min(1) }))
+      .mutation(({ ctx, input }) => ctx.services.executions.toggleAgent(input.agentId)),
+  }),
+
+  executions: router({
+    start: publicProcedure
+      .input(projectIdInput.extend({ agentId: z.string().min(1), userInputId: z.string().optional() }))
+      .mutation(({ ctx, input }) =>
+        ctx.services.executions.startMockExecution(
+          input.projectId,
+          input.agentId,
+          ...(input.userInputId !== undefined ? [{ userInputId: input.userInputId }] : []),
+        ),
+      ),
+
+    snapshot: publicProcedure
+      .input(projectIdInput)
+      .query(({ ctx, input }) => ctx.services.executions.executionsSnapshot(input.projectId)),
+
+    live: publicProcedure.input(projectLiveInput).subscription(({ ctx, input }) =>
+      observable((emit) => {
+        for (const event of ctx.services.executions.executionsLive(input.projectId, input.afterSeq)) emit.next(event);
+        return ctx.services.executions.onExecutionsEvent(input.projectId, (event) => emit.next(event));
+      }),
+    ),
+
+    artifacts: publicProcedure
+      .input(projectIdInput)
+      .query(({ ctx, input }) => ctx.services.executions.listArtifacts(input.projectId)),
+
+    pendingConfirmations: publicProcedure
+      .input(projectIdInput)
+      .query(({ ctx, input }) => ctx.services.executions.listPendingConfirmations(input.projectId)),
+
+    decideConfirmation: publicProcedure
+      .input(
+        z.object({
+          confirmationId: z.string().min(1),
+          decision: z.enum(["confirmed", "rejected"]),
+          note: z.string().optional(),
+        }),
+      )
+      .mutation(({ ctx, input }) =>
+        ctx.services.executions.decideConfirmation(
+          input.confirmationId,
+          input.decision,
+          ...(input.note !== undefined ? [input.note] : []),
+        ),
+      ),
+  }),
 });
 
 export type AppRouter = typeof appRouter;

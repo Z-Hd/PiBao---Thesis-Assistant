@@ -17,10 +17,11 @@ import {
   Search,
   Settings,
   TerminalSquare,
+  Users,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import type { AgentTaskStatus, AssetType } from "../../../domain/index.js";
-import { useAssetsDomain, useProjectDomain, useProjectsDomain, useTasksDomain } from "../hooks/use-project-domain.js";
+import type { AgentExecutionStatus, AgentTaskStatus, ArtifactStatus, AssetType } from "../../../domain/index.js";
+import { useAssetsDomain, useExecutionsDomain, useProjectDomain, useProjectsDomain, useTasksDomain } from "../hooks/use-project-domain.js";
 import { trpc } from "../trpc.js";
 
 type SetupAssetKey = "code" | "template" | "experiment" | "reference";
@@ -254,6 +255,7 @@ export function App() {
         />
       ) : (
         <WorkspaceView
+          projectId={activeProjectId}
           projectTitle={project?.profile.title ?? selectedProject?.title ?? "新建项目"}
           rootPath={project?.rootPath ?? selectedProject?.rootPath}
           assetsCount={assets.length}
@@ -357,6 +359,7 @@ interface WorkspaceTaskItem {
 }
 
 interface WorkspaceViewProps {
+  projectId: string | undefined;
   projectTitle: string;
   rootPath: string | undefined;
   assetsCount: number;
@@ -365,6 +368,8 @@ interface WorkspaceViewProps {
   onChatInputChange: (value: string) => void;
 }
 
+type WorkspaceTab = "board" | "agents";
+
 const taskColumns: Array<{ title: string; statuses: AgentTaskStatus[] }> = [
   { title: "待执行", statuses: ["queued"] },
   { title: "进行中", statuses: ["running"] },
@@ -372,6 +377,7 @@ const taskColumns: Array<{ title: string; statuses: AgentTaskStatus[] }> = [
 ];
 
 function WorkspaceView(props: WorkspaceViewProps) {
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>("board");
 
   return (
     <>
@@ -420,9 +426,13 @@ function WorkspaceView(props: WorkspaceViewProps) {
 
       <aside className="workbench-surface">
         <nav className="workbench-tabs" aria-label="工作区">
-          <button type="button" className="active">
+          <button type="button" className={activeTab === "board" ? "active" : undefined} onClick={() => setActiveTab("board")}>
             <LayoutDashboard size={19} />
             看板
+          </button>
+          <button type="button" className={activeTab === "agents" ? "active" : undefined} onClick={() => setActiveTab("agents")}>
+            <Users size={19} />
+            Agent 协作
           </button>
           <button type="button">
             <FolderOpen size={19} />
@@ -434,6 +444,7 @@ function WorkspaceView(props: WorkspaceViewProps) {
           </button>
         </nav>
 
+        {activeTab === "agents" ? <AgentCollaborationView projectId={props.projectId} /> : (
         <section className="task-board">
           <header className="task-board-header">
             <h2>任务 <span>{props.tasks.length}</span></h2>
@@ -472,7 +483,152 @@ function WorkspaceView(props: WorkspaceViewProps) {
             })}
           </div>
         </section>
+        )}
       </aside>
     </>
+  );
+}
+
+const executionStatusText: Record<AgentExecutionStatus, string> = {
+  queued: "排队中",
+  running: "执行中",
+  completed: "已完成",
+  failed: "已失败",
+};
+
+const artifactStatusText: Record<ArtifactStatus, string> = {
+  ready: "待消费",
+  consumed: "已消费",
+  superseded: "已被替代",
+  rejected: "已拒绝",
+};
+
+function formatClock(iso: string | undefined): string {
+  if (iso === undefined) return "—";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleTimeString("zh-CN", { hour12: false });
+}
+
+function AgentCollaborationView({ projectId }: { projectId: string | undefined }) {
+  const utils = trpc.useUtils();
+  const { executions } = useExecutionsDomain(projectId);
+  const agentsQuery = trpc.agents.list.useQuery({ includeDisabled: true }, { enabled: projectId !== undefined });
+  const artifactsQuery = trpc.executions.artifacts.useQuery({ projectId: projectId ?? "" }, { enabled: projectId !== undefined });
+  const confirmationsQuery = trpc.executions.pendingConfirmations.useQuery({ projectId: projectId ?? "" }, { enabled: projectId !== undefined });
+
+  const startExecution = trpc.executions.start.useMutation();
+  const toggleAgent = trpc.agents.toggle.useMutation();
+  const decideConfirmation = trpc.executions.decideConfirmation.useMutation();
+
+  const agents = agentsQuery.data ?? [];
+  const enabledAgents = agents.filter((agent) => agent.enabled);
+  const [selectedAgentId, setSelectedAgentId] = useState("");
+  const agentNameById = useMemo(() => new Map(agents.map((agent) => [agent.id, agent.name])), [agents]);
+
+  if (projectId === undefined) {
+    return <section className="collab-panel"><div className="empty-column">请先选择项目</div></section>;
+  }
+
+  async function runAgent(): Promise<void> {
+    if (projectId === undefined || selectedAgentId.length === 0) return;
+    await startExecution.mutateAsync({ projectId, agentId: selectedAgentId });
+  }
+
+  async function decide(confirmationId: string, decision: "confirmed" | "rejected"): Promise<void> {
+    await decideConfirmation.mutateAsync({ confirmationId, decision });
+    if (projectId !== undefined) void utils.executions.pendingConfirmations.invalidate({ projectId });
+  }
+
+  return (
+    <section className="collab-panel">
+      <header className="task-board-header">
+        <h2>Agent 注册表 <span>{agents.length}</span></h2>
+      </header>
+      <div className="collab-section">
+        {agents.map((agent) => (
+          <article key={agent.id} className="collab-row">
+            <div className="collab-row-main">
+              <strong>{agent.name}</strong>
+              <small>{agent.role}</small>
+              {agent.source === "builtin" ? <span className="collab-badge">内置</span> : null}
+            </div>
+            <button
+              type="button"
+              className="collab-toggle"
+              onClick={() => void toggleAgent.mutateAsync({ agentId: agent.id }).then(() => void agentsQuery.refetch())}
+            >
+              {agent.enabled ? "停用" : "启用"}
+            </button>
+          </article>
+        ))}
+        {agents.length === 0 ? <div className="empty-column">暂无已注册 Agent</div> : null}
+      </div>
+
+      <header className="task-board-header">
+        <h2>执行时间线 <span>{executions.length}</span></h2>
+        <div className="collab-run">
+          <select value={selectedAgentId} onChange={(event) => setSelectedAgentId(event.target.value)} aria-label="选择 Agent">
+            <option value="">选择 Agent…</option>
+            {enabledAgents.map((agent) => (
+              <option key={agent.id} value={agent.id}>{agent.name}</option>
+            ))}
+          </select>
+          <button type="button" onClick={() => void runAgent()} disabled={selectedAgentId.length === 0 || startExecution.isPending}>
+            发起执行
+          </button>
+        </div>
+      </header>
+      <div className="collab-section">
+        {executions.length > 0 ? (
+          executions.map((execution) => (
+            <article key={execution.id} className="collab-row">
+              <div className="collab-row-main">
+                <strong>{agentNameById.get(execution.agentId) ?? execution.agentId}</strong>
+                <small>{formatClock(execution.startedAt ?? execution.createdAt)} → {formatClock(execution.completedAt)}</small>
+              </div>
+              <span className={`collab-badge status-${execution.status}`}>{executionStatusText[execution.status]}</span>
+            </article>
+          ))
+        ) : (
+          <div className="empty-column">暂无执行记录，选择 Agent 后点“发起执行”</div>
+        )}
+      </div>
+
+      <header className="task-board-header">
+        <h2>产出物 <span>{artifactsQuery.data?.length ?? 0}</span></h2>
+      </header>
+      <div className="collab-section">
+        {artifactsQuery.data?.map((artifact) => (
+          <article key={artifact.id} className="collab-row">
+            <div className="collab-row-main">
+              <strong>{artifact.title}</strong>
+              <small>{artifact.kind} · 溯源 {artifact.sourceRefs.length} 项</small>
+            </div>
+            <span className="collab-badge">{artifactStatusText[artifact.status]}</span>
+          </article>
+        )) ?? null}
+        {artifactsQuery.data?.length === 0 ? <div className="empty-column">暂无产出物</div> : null}
+      </div>
+
+      <header className="task-board-header">
+        <h2>待确认 <span>{confirmationsQuery.data?.length ?? 0}</span></h2>
+      </header>
+      <div className="collab-section">
+        {confirmationsQuery.data?.map((confirmation) => (
+          <article key={confirmation.id} className="collab-row collab-confirmation">
+            <div className="collab-row-main">
+              <strong>{confirmation.subject}</strong>
+              <small>{confirmation.question}</small>
+            </div>
+            <div className="collab-actions">
+              <button type="button" className="collab-confirm" onClick={() => void decide(confirmation.id, "confirmed")}>确认</button>
+              <button type="button" className="collab-toggle" onClick={() => void decide(confirmation.id, "rejected")}>拒绝</button>
+            </div>
+          </article>
+        )) ?? null}
+        {confirmationsQuery.data?.length === 0 ? <div className="empty-column">暂无待确认内容</div> : null}
+      </div>
+    </section>
   );
 }

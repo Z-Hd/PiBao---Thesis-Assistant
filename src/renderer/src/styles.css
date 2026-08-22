@@ -775,6 +775,150 @@ button {
   font-weight: 650;
 }
 
+.collab-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-y: auto;
+}
+
+.collab-panel .task-board-header {
+  flex-shrink: 0;
+}
+
+.collab-section {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  padding: 12px 26px 20px;
+}
+
+.collab-section .empty-column {
+  min-height: 64px;
+  padding: 12px;
+  background: #f8fafc;
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.collab-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  background: #f8fafc;
+  border: 1px solid #eceef1;
+  border-radius: 10px;
+}
+
+.collab-row-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.collab-row-main strong {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #2b3037;
+}
+
+.collab-row-main small {
+  color: #8a929d;
+  font-size: 12px;
+}
+
+.collab-badge {
+  flex-shrink: 0;
+  padding: 3px 10px;
+  background: #eef1f4;
+  border-radius: 999px;
+  color: #5b6470;
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.collab-badge.status-running {
+  background: #e3edfd;
+  color: #2f80ed;
+}
+
+.collab-badge.status-completed {
+  background: #e5f4ea;
+  color: #1f9d55;
+}
+
+.collab-badge.status-failed {
+  background: #fdeaea;
+  color: #d64545;
+}
+
+.collab-toggle,
+.collab-confirm {
+  flex-shrink: 0;
+  padding: 6px 14px;
+  border: 1px solid #d9dde2;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #2b3037;
+  font-size: 12.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.collab-toggle:hover,
+.collab-confirm:hover {
+  background: #f1f3f5;
+}
+
+.collab-confirm {
+  border-color: #2f80ed;
+  background: #2f80ed;
+  color: #ffffff;
+}
+
+.collab-confirm:hover {
+  background: #2668c4;
+}
+
+.collab-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.collab-run {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.collab-run select {
+  padding: 6px 10px;
+  border: 1px solid #d9dde2;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #2b3037;
+  font-size: 12.5px;
+}
+
+.collab-run button {
+  padding: 6px 14px;
+  border: none;
+  border-radius: 8px;
+  background: #2b3037;
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.collab-run button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 @media (max-width: 1320px) {
   body {
     min-width: 1040px;
